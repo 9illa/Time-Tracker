@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>24‑Hour Task Clock</title>
+  <style>
+    :root {
+      --pink-1: #ffc1e3; /* base clock pink */
+      --pink-2: #ffb3dc; /* segment tint A */
+      --pink-3: #ffa6d6; /* segment tint B */
+      --pink-4: #ff99cf; /* segment tint C */
+      --green-text: #008000; /* solid green text */
+      --ring: #ffffff; /* white ring to separate segments */
+    }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji";
+      color: var(--green-text);
+      background: #fff;
+    }
+
+    .app {
+      min-height: 100%;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      box-sizing: border-box;
+    }
+
+    .clock-wrap {
+      position: relative;
+      width: min(82vmin, 720px);
+      aspect-ratio: 1 / 1;
+    }
+
+    /* The circular face that we rotate with time */
+    .face {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: var(--pink-1);
+      /* conic-gradient is injected from JS to draw task wedges */
+      box-shadow: 0 10px 30px rgba(0,0,0,0.08) inset, 0 8px 30px rgba(255, 0, 128, 0.15);
+      transition: background 300ms linear;
+      transform: rotate(0deg); /* JS updates continuously */
+    }
+
+    /* Thin white ring to visually separate wedges on a pink clock */
+    .ring {
+      position: absolute;
+      inset: 8px;
+      border-radius: 50%;
+      box-shadow: 0 0 0 8px var(--ring) inset;
+      pointer-events: none;
+      opacity: 0.8;
+    }
+
+    /* Fixed "now" indicator at 12 o'clock */
+    .now-pointer {
+      position: absolute;
+      top: 2%;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 2px;
+      height: 48%;
+      background: var(--green-text);
+      border-radius: 2px;
+      box-shadow: 0 0 0 2px #fff;
+      z-index: 2;
+    }
+
+    /* Center label */
+    .center {
+      position: absolute;
+      inset: 14%;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      background: #ffe1f0; /* lighter pink disc */
+      text-align: center;
+      padding: 12px;
+    }
+    .task-name {
+      font-weight: 800;
+      font-size: clamp(18px, 3.2vmin, 36px);
+      color: var(--green-text);
+      line-height: 1.15;
+    }
+    .sub {
+      margin-top: 6px;
+      font-size: clamp(12px, 1.8vmin, 16px);
+      opacity: 0.9;
+    }
+
+    /* Legend */
+    .legend {
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 8px 14px;
+      max-width: 860px;
+      width: 96vw;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px;
+      border-radius: 12px;
+      background: #fff0f7;
+    }
+    .swatch {
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      box-shadow: 0 0 0 2px #fff inset, 0 0 0 1px rgba(0,0,0,0.06);
+    }
+    .li-title {
+      font-weight: 700;
+      color: var(--green-text);
+    }
+    .li-time {
+      margin-left: auto;
+      font-size: 12px;
+      opacity: 0.85;
+    }
+
+    /* Simple helper button row */
+    .controls {
+      margin-top: 18px;
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+    }
+    button {
+      border: none;
+      background: #ffe1f0;
+      color: var(--green-text);
+      font-weight: 700;
+      padding: 10px 14px;
+      border-radius: 12px;
+      cursor: pointer;
+      box-shadow: 0 2px 0 0 #fff inset, 0 4px 12px rgba(0,0,0,0.06);
+    }
+    button:hover { filter: brightness(0.98); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="clock-wrap" aria-label="24-hour task clock">
+      <div class="face" id="face"></div>
+      <div class="ring"></div>
+      <div class="now-pointer" aria-hidden="true"></div>
+      <div class="center">
+        <div class="task-name" id="taskName">Loading…</div>
+        <div class="sub" id="subText"></div>
+      </div>
+    </div>
+
+    <div class="legend" id="legend"></div>
+
+    <div class="controls">
+      <button id="exportBtn" title="Download your day as JSON">Export Schedule JSON</button>
+      <button id="importBtn" title="Load schedule from JSON">Import Schedule JSON</button>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * 👉 HOW TO USE (no coding required):
+     * 1) Scroll down to the TASKS array and edit the times & names to match your day.
+     *    Use 24-hour time ("HH:MM"). Tasks can cross midnight (e.g., 22:00–06:00).
+     * 2) Open this file in any modern browser. The clock spins in real-time.
+     * 3) The current task name shows in the center. Text is solid green; clock is pink.
+     * 4) Use Export/Import to save or load your schedule as a JSON file.
+     */
+
+    // ===== YOUR DAILY TASK PLAN (edit me) =====
+    const TASKS = [
+      { name: "Sleep",          start: "23:00", end: "07:00" },
+      { name: "Morning Routine",start: "07:00", end: "09:00" },
+      { name: "Deep Work",      start: "09:00", end: "12:00" },
+      { name: "Lunch",          start: "12:00", end: "13:00" },
+      { name: "Meetings",       start: "13:00", end: "17:00" },
+      { name: "Exercise",       start: "17:00", end: "18:00" },
+      { name: "Leisure",        start: "18:00", end: "22:30" },
+      { name: "Prep / Wind‑down",start: "22:30", end: "23:00" },
+    ];
+    // ==========================================
+
+    const face = document.getElementById('face');
+    const taskNameEl = document.getElementById('taskName');
+    const subTextEl = document.getElementById('subText');
+    const legendEl = document.getElementById('legend');
+
+    const pinkPalette = [
+      getComputedStyle(document.documentElement).getPropertyValue('--pink-2').trim(),
+      getComputedStyle(document.documentElement).getPropertyValue('--pink-3').trim(),
+      getComputedStyle(document.documentElement).getPropertyValue('--pink-4').trim(),
+      getComputedStyle(document.documentElement).getPropertyValue('--pink-1').trim(),
+    ];
+
+    function timeToMinutes(t) {
+      const [h, m] = t.split(':').map(Number);
+      return (h * 60 + m) % (24 * 60);
+    }
+
+    function minutesToClockStr(mins) {
+      const h = Math.floor(mins / 60) % 24;
+      const m = mins % 60;
+      return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
+    }
+
+    function normalizeTasks(tasks) {
+      // Convert to segments within [0, 1440). Handle wrap across midnight by splitting.
+      const segs = [];
+      tasks.forEach((t, i) => {
+        let s = timeToMinutes(t.start);
+        let e = timeToMinutes(t.end);
+        const color = pinkPalette[i % pinkPalette.length];
+        if (e === s) return; // skip zero-length
+        if (e > s) {
+          segs.push({ name: t.name, start: s, end: e, color });
+        } else {
+          // wraps midnight: split into [s, 1440) and [0, e)
+          segs.push({ name: t.name, start: s, end: 1440, color });
+          segs.push({ name: t.name, start: 0, end: e, color });
+        }
+      });
+      // Sort by start time
+      segs.sort((a,b) => a.start - b.start);
+
+      // Fill any gaps with unnamed pink (optional)
+      const filled = [];
+      let cursor = 0;
+      for (const seg of segs) {
+        if (seg.start > cursor) {
+          filled.push({ name: "", start: cursor, end: seg.start, color: getComputedStyle(document.documentElement).getPropertyValue('--pink-1').trim() });
+        }
+        filled.push(seg);
+        cursor = seg.end;
+      }
+      if (cursor < 1440) {
+        filled.push({ name: "", start: cursor, end: 1440, color: getComputedStyle(document.documentElement).getPropertyValue('--pink-1').trim() });
+      }
+      return filled;
+    }
+
+    let segments = normalizeTasks(TASKS);
+
+    function buildConicGradient(segs) {
+      // Build stops in degrees, start at -90deg so top is 00:00
+      const parts = [];
+      for (const s of segs) {
+        const startDeg = (s.start / 1440) * 360 - 90;
+        const endDeg = (s.end / 1440) * 360 - 90;
+        parts.push(`${s.color} ${startDeg}deg ${endDeg}deg`);
+      }
+      return `conic-gradient(${parts.join(', ')})`;
+    }
+
+    function renderLegend(segs) {
+      legendEl.innerHTML = '';
+      // Collapse consecutive duplicate-name segments when they were split at midnight
+      const collapsed = [];
+      for (const s of segs) {
+        if (collapsed.length && collapsed[collapsed.length-1].name === s.name && collapsed[collapsed.length-1].end === s.start) {
+          collapsed[collapsed.length-1].end = s.end;
+        } else if (s.name) {
+          collapsed.push({...s});
+        }
+      }
+      for (const s of collapsed) {
+        const item = document.createElement('div');
+        item.className = 'legend-item';
+        const sw = document.createElement('div');
+        sw.className = 'swatch';
+        sw.style.background = s.color;
+        const title = document.createElement('div');
+        title.className = 'li-title';
+        title.textContent = s.name;
+        const time = document.createElement('div');
+        time.className = 'li-time';
+        time.textContent = `${minutesToClockStr(s.start)} – ${minutesToClockStr(s.end % 1440)}`;
+        item.append(sw, title, time);
+        legendEl.append(item);
+      }
+    }
+
+    function currentMinutes() {
+      const now = new Date();
+      return now.getHours() * 60 + now.getMinutes() + now.getSeconds()/60 + now.getMilliseconds()/60000;
+    }
+
+    function findCurrentTask(mins) {
+      // Find the segment that contains current minute (support fractional)
+      for (const s of segments) {
+        if (mins >= s.start && mins < s.end) return s;
+      }
+      return null;
+    }
+
+    function tick() {
+      const mins = currentMinutes();
+      const angle = (mins / 1440) * 360; // full rotation in 24h
+      face.style.transform = `rotate(${angle}deg)`; // spin clockwise in real-time
+
+      const s = findCurrentTask(mins);
+      taskNameEl.textContent = s && s.name ? s.name : 'No task';
+      const hm = minutesToClockStr(Math.floor(mins));
+      subTextEl.textContent = `${hm}  •  ${Math.floor((mins/1440)*100)}% of day`; 
+      requestAnimationFrame(tick);
+    }
+
+    function init() {
+      face.style.background = buildConicGradient(segments);
+      renderLegend(segments);
+      tick();
+    }
+
+    // Export / Import helpers (no coding needed)
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(TASKS, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'schedule.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.getElementById('importBtn').addEventListener('click', async () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'application/json';
+      input.onchange = async () => {
+        const file = input.files[0];
+        if (!file) return;
+        const text = await file.text();
+        try {
+          const arr = JSON.parse(text);
+          if (!Array.isArray(arr)) throw new Error('Invalid JSON');
+          // Replace TASKS visually by regenerating segments/legend/face
+          segments = normalizeTasks(arr);
+          face.style.background = buildConicGradient(segments);
+          renderLegend(segments);
+          alert('Schedule loaded!');
+        } catch (e) {
+          alert('Could not load schedule: ' + e.message);
+        }
+      };
+      input.click();
+    });
+
+    init();
+  </script>
+</body>
+</html>
